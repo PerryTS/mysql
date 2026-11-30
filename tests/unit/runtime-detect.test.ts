@@ -48,8 +48,8 @@ test('isPerry is true when process.versions.perry is present', () => {
 
 // Deferred writes (PerryTS/perry#5021 workaround) cost a setInterval(0) tick
 // per write, so they are on only for Perry on platforms where direct writes
-// from a 'data' handler were not verified. darwin was verified; Linux was not
-// (the original bug was reported there) and stays deferred.
+// from a 'data' handler were not verified. darwin and Linux were verified
+// (the original bug was reported on Linux and fixed in perry#5120).
 
 test('needsDeferredWrites: never under Node/Bun, whatever the platform', () => {
     delete versions.perry;
@@ -59,15 +59,17 @@ test('needsDeferredWrites: never under Node/Bun, whatever the platform', () => {
     expect(needsDeferredWrites()).toBe(false);
 });
 
-test('needsDeferredWrites: Perry on darwin writes directly', () => {
+test('needsDeferredWrites: Perry on darwin and linux writes directly', () => {
     versions.perry = '0.5.1665';
     setPlatform('darwin');
     expect(needsDeferredWrites()).toBe(false);
+    setPlatform('linux');
+    expect(needsDeferredWrites()).toBe(false);
 });
 
-test('needsDeferredWrites: Perry on linux and untested platforms stays deferred', () => {
+test('needsDeferredWrites: Perry on untested platforms stays deferred', () => {
     versions.perry = '0.5.1665';
-    const platforms = ['linux', 'win32', 'android', 'freebsd'];
+    const platforms = ['win32', 'android', 'freebsd'];
     for (let i = 0; i < platforms.length; i++) {
         setPlatform(platforms[i]);
         expect(needsDeferredWrites()).toBe(true);

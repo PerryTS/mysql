@@ -17,9 +17,9 @@
 //      auth, text and prepared queries, back-to-back prepared executes (a
 //      write from inside the 'data' handler on every query), and a TLS upgrade
 //      (SSLRequest must reach the wire before the ClientHello);
-//   3. the same with each write path forced: deferred (the Linux default)
-//      and direct (to test direct writes on platforms that default to
-//      deferred);
+//   3. the same with each write path forced: deferred (the default on
+//      untested platforms) and direct (to test direct writes on platforms
+//      that default to deferred);
 //   4. a real schema change between two executes of one prepared statement
 //      is seen (column-definition cache).
 //

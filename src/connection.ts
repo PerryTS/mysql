@@ -197,7 +197,8 @@ interface PendingQuery {
     resultIndex: number;
     /**
      * Prepared execute, first resultset only: the raw ColumnDefinition41
-     * payloads as received (views into the read buffer), and whether any of
+     * payloads as received (stable copies, never views into the read
+     * buffer), and whether any of
      * them differed from `stmt.execColumnRaw`. See `handleStmtExecColumnPacket`.
      */
     execColumnRaw: Buffer[];
@@ -286,9 +287,9 @@ const CONN_STATES = new Map<number, ConnState>();
 // The deferral is not free: every write waits for the next `setInterval(0)`
 // tick (Perry p90 ~1.5 ms; ~half of a 1-row query's latency on macOS). So it
 // applies only where `needsDeferredWrites()` says the bug may be live: Perry
-// on any platform except darwin, where direct writes were verified (see
-// transport/net-socket.ts for the evidence and what is untested). Node/Bun
-// and Perry-on-darwin write directly and synchronously; frame order then
+// on any platform except darwin and linux, where direct writes were verified
+// (see transport/net-socket.ts for the evidence and what is untested).
+// Node/Bun and Perry on darwin/linux write directly and synchronously; frame order then
 // follows call order, and the SSL upgrade starts right after SSLRequest is
 // written (handleHandshakeV10).
 //
@@ -1441,21 +1442,25 @@ function execColumnDefinition(pending: PendingQuery, payload: Buffer): ColumnDef
     if (stmt === null || pending.resultIndex !== 0) {
         return decodeColumnDefinition41(payload);
     }
+    // `payload` is a view into the socket read buffer, which a later chunk
+    // can compact or reuse before the column phase ends. Keep only stable
+    // bytes: the cached copy on a hit (byte-equal), a fresh copy on a miss.
     const idx = pending.execColumnRaw.length;
-    pending.execColumnRaw.push(payload);
     const cachedRaw = stmt.execColumnRaw;
     if (!pending.execColumnsChanged && idx < cachedRaw.length && cachedRaw[idx].equals(payload)) {
+        pending.execColumnRaw.push(cachedRaw[idx]);
         return stmt.execColumnDefs[idx];
     }
     pending.execColumnsChanged = true;
+    pending.execColumnRaw.push(Buffer.from(payload));
     return decodeColumnDefinition41(payload);
 }
 
 /**
  * After the last column packet: if anything differed from the cache
  * (including the column count), replace it with this execute's packets
- * (copied: the payloads are views into the socket read buffer) and their
- * decoded definitions.
+ * (already stable copies, see `execColumnDefinition`) and their decoded
+ * definitions.
  */
 function storeExecColumnCache(pending: PendingQuery): void {
     const stmt = pending.stmt;
@@ -1467,11 +1472,7 @@ function storeExecColumnCache(pending: PendingQuery): void {
         pending.execColumnRaw = [];
         return;
     }
-    const copies: Buffer[] = new Array<Buffer>(raw.length);
-    for (let i = 0; i < raw.length; i++) {
-        copies[i] = Buffer.from(raw[i]);
-    }
-    stmt.execColumnRaw = copies;
+    stmt.execColumnRaw = raw;
     stmt.execColumnDefs = pending.fields.slice();
     pending.execColumnRaw = [];
 }

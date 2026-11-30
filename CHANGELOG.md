@@ -11,9 +11,13 @@ Performance under Perry (no API or protocol change):
   ~1-2 ns. Reads past the end still throw a RangeError.
 - `COM_STMT_EXECUTE` encoding and packet headers use indexed stores.
 - Socket writes are no longer deferred to a `setInterval(0)` tick under Perry
-  on darwin, where writes from inside a `'data'` handler were verified to
-  reach the wire. Perry on Linux and every other platform keeps the deferral
-  (PerryTS/perry#5021 workaround): not tested there.
+  on darwin and Linux, where writes from inside a `'data'` handler were
+  verified to reach the wire (fixed in Perry v0.5.1180, perry#5120). Every
+  other platform keeps the deferral (PerryTS/perry#5021 workaround): not
+  tested there. On Linux this needs Perry v0.5.1180 or later.
+- The column-definition cache keeps stable copies of the raw column packets
+  as they arrive, not views into the socket read buffer, so a column phase
+  split across socket reads cannot leave stale bytes in the cache.
 - Column definitions of a prepared statement's result are decoded once and
   reused while the server sends byte-identical column packets; any change
   (e.g. ALTER TABLE between executes) is decoded again. `QueryResult.fields`
