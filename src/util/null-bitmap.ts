@@ -16,6 +16,8 @@
 // them up. See also `decoder.decodeBinaryResultsetRow` and
 // `writer.writeComStmtExecute`.
 
+import { readU8 } from './le';
+
 /** Byte length of a server→client binary-resultset NULL bitmap. */
 export function resultsetNullBitmapSize(numColumns: number): number {
     return (numColumns + 7 + 2) >> 3;
@@ -36,7 +38,7 @@ export function isResultsetColumnNull(
     col: number,
 ): boolean {
     const bitIndex = col + 2;
-    const byte = buf[offset + (bitIndex >> 3)];
+    const byte = readU8(buf, offset + (bitIndex >> 3));
     return (byte & (1 << (bitIndex & 7))) !== 0;
 }
 
@@ -48,7 +50,7 @@ export function isParamNull(
     offset: number,
     p: number,
 ): boolean {
-    const byte = buf[offset + (p >> 3)];
+    const byte = readU8(buf, offset + (p >> 3));
     return (byte & (1 << (p & 7))) !== 0;
 }
 

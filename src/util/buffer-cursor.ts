@@ -14,8 +14,8 @@
 // releases returned `undefined` for `buf[i]`; that is fixed — see
 // tests/perry/smoke.ts, which checks it on every Perry build.)
 //
-// Indexed reads past the end return `undefined` instead of throwing, so
-// every read checks bounds first and throws a RangeError like the Buffer
+// Indexed reads outside the buffer return `undefined` instead of throwing,
+// so every read checks bounds (including a negative position) first and throws a RangeError like the Buffer
 // methods do. Truncated packets must keep failing loudly.
 //
 // Floats, doubles and 64-bit bigints stay on the Buffer methods: there is
@@ -37,7 +37,7 @@ export class BufferCursor {
     readUInt8(): number {
         const b = this.buf;
         const p = this.pos;
-        if (p + 1 > b.length) {
+        if (p < 0 || p + 1 > b.length) {
             throw outOfRange(p, 1, b.length);
         }
         this.pos = p + 1;
@@ -47,7 +47,7 @@ export class BufferCursor {
     readInt8(): number {
         const b = this.buf;
         const p = this.pos;
-        if (p + 1 > b.length) {
+        if (p < 0 || p + 1 > b.length) {
             throw outOfRange(p, 1, b.length);
         }
         this.pos = p + 1;
@@ -57,7 +57,7 @@ export class BufferCursor {
     readUInt16LE(): number {
         const b = this.buf;
         const p = this.pos;
-        if (p + 2 > b.length) {
+        if (p < 0 || p + 2 > b.length) {
             throw outOfRange(p, 2, b.length);
         }
         this.pos = p + 2;
@@ -67,7 +67,7 @@ export class BufferCursor {
     readInt16LE(): number {
         const b = this.buf;
         const p = this.pos;
-        if (p + 2 > b.length) {
+        if (p < 0 || p + 2 > b.length) {
             throw outOfRange(p, 2, b.length);
         }
         this.pos = p + 2;
@@ -78,7 +78,7 @@ export class BufferCursor {
     readUInt24LE(): number {
         const b = this.buf;
         const p = this.pos;
-        if (p + 3 > b.length) {
+        if (p < 0 || p + 3 > b.length) {
             throw outOfRange(p, 3, b.length);
         }
         this.pos = p + 3;
@@ -88,7 +88,7 @@ export class BufferCursor {
     readUInt32LE(): number {
         const b = this.buf;
         const p = this.pos;
-        if (p + 4 > b.length) {
+        if (p < 0 || p + 4 > b.length) {
             throw outOfRange(p, 4, b.length);
         }
         this.pos = p + 4;
@@ -98,7 +98,7 @@ export class BufferCursor {
     readInt32LE(): number {
         const b = this.buf;
         const p = this.pos;
-        if (p + 4 > b.length) {
+        if (p < 0 || p + 4 > b.length) {
             throw outOfRange(p, 4, b.length);
         }
         this.pos = p + 4;
@@ -199,7 +199,7 @@ export class BufferCursor {
     /** Peek the next byte without advancing. Throws if at end. */
     peekUInt8(): number {
         const p = this.pos;
-        if (p >= this.buf.length) {
+        if (p < 0 || p >= this.buf.length) {
             throw outOfRange(p, 1, this.buf.length);
         }
         return this.buf[p];

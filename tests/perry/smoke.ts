@@ -130,7 +130,7 @@ async function lifecycle(label: string, tls: boolean): Promise<void> {
         'CAST(? AS UNSIGNED) AS big, CAST(-9007199254740993 AS SIGNED) AS bigneg, ' +
         '? AS d, ? AS s, CAST(? AS DECIMAL(10,2)) AS dec2, ' +
         'CAST(\'2026-11-30 08:15:30.123456\' AS DATETIME(6)) AS dt, ' +
-        'CAST(\'2026-11-30\' AS DATE) AS dd, CAST(\'{"a":[1,2]}\' AS JSON) AS j, ? AS nul',
+        'CAST(\'2026-11-30\' AS DATE) AS dd, ? AS nul',
         [42, '18446744073709551615', 2.5, 'prüfen', '12.34', null],
     );
     const r = typed.rows[0];
@@ -143,8 +143,14 @@ async function lifecycle(label: string, tls: boolean): Promise<void> {
     eq(label + ': prepared decimal', String(r['dec2']), '12.34');
     eq(label + ': prepared datetime', String(r['dt']), '2026-11-30 08:15:30.123456');
     eq(label + ': prepared date', String(r['dd']), '2026-11-30');
-    eq(label + ': prepared json', JSON.stringify(r['j']), '{"a":[1,2]}');
     eq(label + ': prepared null', r['nul'], null);
+
+    // MariaDB has no JSON cast target (MDEV-26448); JSON columns are MySQL-only here.
+    const ver = await c.query('SELECT VERSION() AS v');
+    if (String(ver.rows[0]['v']).indexOf('MariaDB') < 0) {
+        const js = await c.query('SELECT CAST(\'{"a":[1,2]}\' AS JSON) AS j, ? AS one', [1]);
+        eq(label + ': prepared json', JSON.stringify(js.rows[0]['j']), '{"a":[1,2]}');
+    }
 
     // Small ints of every width, signed and unsigned, through the binary codecs.
     const ints = await c.query(

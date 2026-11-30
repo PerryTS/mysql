@@ -223,3 +223,18 @@ test('binary integer codecs: indexed decode matches Buffer methods, signed and u
     expect(LONGLONG_CODEC.binary!.decode(minus1, signed)).toBe(-1);
     expect(LONGLONG_CODEC.binary!.decode(minus1, unsigned)).toBe(18446744073709551615n);
 });
+
+test('cursor readers reject a negative position without advancing', () => {
+    const c = new BufferCursor(Buffer.from([0x12, 0x34]), -1);
+    expect(() => c.readUInt16LE()).toThrow(RangeError);
+    expect(() => c.readUInt8()).toThrow(RangeError);
+    expect(() => c.peekUInt8()).toThrow(RangeError);
+    expect(c.pos).toBe(-1);
+});
+
+test('null-bitmap readers reject a missing bitmap byte', () => {
+    expect(() => isResultsetColumnNull(Buffer.alloc(0), 0, 0)).toThrow(RangeError);
+    expect(() => isParamNull(Buffer.alloc(0), 0, 0)).toThrow(RangeError);
+    expect(isResultsetColumnNull(Buffer.from([0x04]), 0, 0)).toBe(true);
+    expect(isParamNull(Buffer.from([0x02]), 0, 1)).toBe(true);
+});
