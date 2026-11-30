@@ -961,7 +961,7 @@ function handleTextColumnPacket(id: number, payload: Buffer): void {
             finishOk(st, ok);
             return;
         }
-        if (payload.length > 0 && payload.readUInt8(0) === 0xFB) {
+        if (payload.length > 0 && payload[0] === 0xFB) {
             handleLocalInfileRequest(st, payload);
             return;
         }
@@ -1000,7 +1000,7 @@ function handleTextRowPacket(id: number, payload: Buffer): void {
         return;
     }
     // End-of-rows marker: either EOF (old style) or OK (CLIENT_DEPRECATE_EOF).
-    const first = payload.readUInt8(0);
+    const first = firstByte(payload);
     const depEof = hasCap(st.effectiveCaps, 0x01000000);
     const isEndMarker = (depEof && first === 0xFE) || (!depEof && isEof(payload));
     if (isEndMarker) {
@@ -1382,7 +1382,7 @@ function handleStmtExecRowPacket(id: number, payload: Buffer): void {
         failPending(st, new MyError(decodeErrPacket(payload)));
         return;
     }
-    const first = payload.readUInt8(0);
+    const first = firstByte(payload);
     // Binary rows always start with 0x00. End-of-rows is a 0xFE-prefixed
     // packet — parsed as OK (DEPRECATE_EOF active) or EOF (otherwise).
     if (first === 0xFE) {
@@ -1403,6 +1403,15 @@ function handleStmtExecRowPacket(id: number, payload: Buffer): void {
         return;
     }
     pending.rowsRaw.push(decodeBinaryResultsetRow(payload, pending.fields));
+}
+
+/**
+ * First payload byte, or -1 for an empty payload. Indexed read: a Buffer
+ * method call costs ~170 ns under Perry, `buf[0]` ~1-2 ns. Runs once per
+ * row packet.
+ */
+function firstByte(payload: Buffer): number {
+    return payload.length > 0 ? payload[0] : -1;
 }
 
 // ─── Param encoding (M4 minimal — M5 will replace with codec registry) ─────
