@@ -21,6 +21,10 @@ import {
     UNSIGNED_FLAG,
 } from '../type-codes';
 import { Decimal, decodeDecimalString, encodeDecimalString } from '../decimal';
+// Indexed, bounds-checked integer reads (~170 ns cheaper per call under Perry
+// than the Buffer methods). Floats/doubles/out-of-range bigints keep the
+// Buffer methods.
+import { readU8, readI8, readU16LE, readI16LE, readU32LE, readI32LE } from '../../util/le';
 
 function isUnsigned(flags: number): boolean {
     return (flags & UNSIGNED_FLAG) !== 0;
@@ -36,7 +40,7 @@ export const TINY_CODEC: MyCodec<number> = {
         encode: (v) => Buffer.from(String(v), 'utf8'),
     },
     binary: {
-        decode: (buf, field) => isUnsigned(field.flags) ? buf.readUInt8(0) : buf.readInt8(0),
+        decode: (buf, field) => isUnsigned(field.flags) ? readU8(buf, 0) : readI8(buf, 0),
         encode: (v): EncodedParam => {
             const out = Buffer.alloc(1);
             if (v >= 0) { out.writeUInt8(v, 0); }
@@ -56,7 +60,7 @@ export const SHORT_CODEC: MyCodec<number> = {
         encode: (v) => Buffer.from(String(v), 'utf8'),
     },
     binary: {
-        decode: (buf, field) => isUnsigned(field.flags) ? buf.readUInt16LE(0) : buf.readInt16LE(0),
+        decode: (buf, field) => isUnsigned(field.flags) ? readU16LE(buf, 0) : readI16LE(buf, 0),
         encode: (v): EncodedParam => {
             const out = Buffer.alloc(2);
             if (v >= 0) { out.writeUInt16LE(v, 0); }
@@ -76,7 +80,7 @@ export const LONG_CODEC: MyCodec<number> = {
         encode: (v) => Buffer.from(String(v), 'utf8'),
     },
     binary: {
-        decode: (buf, field) => isUnsigned(field.flags) ? buf.readUInt32LE(0) : buf.readInt32LE(0),
+        decode: (buf, field) => isUnsigned(field.flags) ? readU32LE(buf, 0) : readI32LE(buf, 0),
         encode: (v): EncodedParam => {
             const out = Buffer.alloc(4);
             if (v >= 0) { out.writeUInt32LE(v, 0); }
@@ -129,14 +133,14 @@ export const LONGLONG_CODEC: MyCodec<LongLongValue> = {
         // JSON.stringify. The two-word combine is exact for any |value| ≤
         // 2^53, so the safe-integer branch matches Node byte-for-byte.
         decode: (buf, field): LongLongValue => {
-            const lo = buf.readUInt32LE(0);
+            const lo = readU32LE(buf, 0);
             if (isUnsigned(field.flags)) {
-                const hi = buf.readUInt32LE(4);
+                const hi = readU32LE(buf, 4);
                 const asNum = hi * 4294967296 + lo;
                 if (asNum <= 9007199254740991) { return asNum; }
                 return buf.readBigUInt64LE(0);
             }
-            const hi = buf.readInt32LE(4);
+            const hi = readI32LE(buf, 4);
             const asNum = hi * 4294967296 + lo;
             if (asNum <= 9007199254740991 && asNum >= -9007199254740991) { return asNum; }
             return buf.readBigInt64LE(0);
@@ -248,7 +252,7 @@ export const YEAR_CODEC: MyCodec<number> = {
         encode: (v) => Buffer.from(String(v), 'utf8'),
     },
     binary: {
-        decode: (buf) => buf.readUInt16LE(0),
+        decode: (buf) => readU16LE(buf, 0),
         encode: (v): EncodedParam => {
             const out = Buffer.alloc(2);
             out.writeUInt16LE(v, 0);

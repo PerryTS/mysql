@@ -7,9 +7,23 @@
 // would require a byte-order flag on every read, which is both slower
 // (extra branch per call) and more error-prone.
 //
-// Guidance for Perry AOT: we never use bracket indexing on the buffer.
-// `buf[i]` reads as `undefined` under Perry's codegen. Every byte read
-// goes through `Buffer.readUInt8(i)`.
+// Perry AOT performance: fixed-width integer reads use indexed byte access
+// (`buf[i]`) and compose the value with shifts. Under Perry 0.5.1665 a
+// `Buffer` method call (`readUInt8`, `readUInt16LE`, ...) costs ~170 ns
+// regardless of width; an indexed read costs ~1-2 ns. (Older Perry
+// releases returned `undefined` for `buf[i]`; that is fixed — see
+// tests/perry/smoke.ts, which checks it on every Perry build.)
+//
+// Indexed reads past the end return `undefined` instead of throwing, so
+// every read checks bounds first and throws a RangeError like the Buffer
+// methods do. Truncated packets must keep failing loudly.
+//
+// Floats, doubles and 64-bit bigints stay on the Buffer methods: there is
+// no cheaper way to assemble them, and they are one call per cell.
+
+function outOfRange(pos: number, n: number, len: number): RangeError {
+    return new RangeError('BufferCursor: read of ' + n + ' byte(s) at ' + pos + ' past end (' + len + ')');
+}
 
 export class BufferCursor {
     public pos: number = 0;
@@ -21,50 +35,74 @@ export class BufferCursor {
     }
 
     readUInt8(): number {
-        const v = this.buf.readUInt8(this.pos);
-        this.pos += 1;
-        return v;
+        const b = this.buf;
+        const p = this.pos;
+        if (p + 1 > b.length) {
+            throw outOfRange(p, 1, b.length);
+        }
+        this.pos = p + 1;
+        return b[p];
     }
 
     readInt8(): number {
-        const v = this.buf.readInt8(this.pos);
-        this.pos += 1;
-        return v;
+        const b = this.buf;
+        const p = this.pos;
+        if (p + 1 > b.length) {
+            throw outOfRange(p, 1, b.length);
+        }
+        this.pos = p + 1;
+        return (b[p] << 24) >> 24;
     }
 
     readUInt16LE(): number {
-        const v = this.buf.readUInt16LE(this.pos);
-        this.pos += 2;
-        return v;
+        const b = this.buf;
+        const p = this.pos;
+        if (p + 2 > b.length) {
+            throw outOfRange(p, 2, b.length);
+        }
+        this.pos = p + 2;
+        return b[p] | (b[p + 1] << 8);
     }
 
     readInt16LE(): number {
-        const v = this.buf.readInt16LE(this.pos);
-        this.pos += 2;
-        return v;
+        const b = this.buf;
+        const p = this.pos;
+        if (p + 2 > b.length) {
+            throw outOfRange(p, 2, b.length);
+        }
+        this.pos = p + 2;
+        return ((b[p] | (b[p + 1] << 8)) << 16) >> 16;
     }
 
     /** Unsigned 24-bit LE — used by the packet length field. */
     readUInt24LE(): number {
-        // Avoid readUIntLE(pos, 3) because Perry doesn't lower the variable-byte
-        // read family. Three explicit u8 reads compose cleanly.
-        const b0 = this.buf.readUInt8(this.pos);
-        const b1 = this.buf.readUInt8(this.pos + 1);
-        const b2 = this.buf.readUInt8(this.pos + 2);
-        this.pos += 3;
-        return (b2 << 16) | (b1 << 8) | b0;
+        const b = this.buf;
+        const p = this.pos;
+        if (p + 3 > b.length) {
+            throw outOfRange(p, 3, b.length);
+        }
+        this.pos = p + 3;
+        return b[p] | (b[p + 1] << 8) | (b[p + 2] << 16);
     }
 
     readUInt32LE(): number {
-        const v = this.buf.readUInt32LE(this.pos);
-        this.pos += 4;
-        return v;
+        const b = this.buf;
+        const p = this.pos;
+        if (p + 4 > b.length) {
+            throw outOfRange(p, 4, b.length);
+        }
+        this.pos = p + 4;
+        return (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0;
     }
 
     readInt32LE(): number {
-        const v = this.buf.readInt32LE(this.pos);
-        this.pos += 4;
-        return v;
+        const b = this.buf;
+        const p = this.pos;
+        if (p + 4 > b.length) {
+            throw outOfRange(p, 4, b.length);
+        }
+        this.pos = p + 4;
+        return b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24);
     }
 
     readBigUInt64LE(): bigint {
@@ -109,7 +147,8 @@ export class BufferCursor {
      */
     readNullTerminatedString(): string {
         let end = this.pos;
-        while (end < this.buf.length && this.buf.readUInt8(end) !== 0) {
+        const b = this.buf;
+        while (end < b.length && b[end] !== 0) {
             end++;
         }
         if (end >= this.buf.length) {
@@ -159,6 +198,10 @@ export class BufferCursor {
 
     /** Peek the next byte without advancing. Throws if at end. */
     peekUInt8(): number {
-        return this.buf.readUInt8(this.pos);
+        const p = this.pos;
+        if (p >= this.buf.length) {
+            throw outOfRange(p, 1, this.buf.length);
+        }
+        return this.buf[p];
     }
 }

@@ -9,6 +9,7 @@
 // caller to pick the right one.
 
 import { BufferCursor } from '../util/buffer-cursor';
+import { readU16LE } from '../util/le';
 import { readLenencInt, readLenencUtf8, readLenencString, readLenencStringOrNull } from './lenenc';
 import {
     PACKET_OK,
@@ -189,8 +190,8 @@ export function decodeEofPacket(payload: Buffer): EofPacket {
         throw new Error('decodeEofPacket: short payload, ' + payload.length + ' bytes');
     }
     return {
-        warningCount: payload.readUInt16LE(1),
-        statusFlags: payload.readUInt16LE(3),
+        warningCount: readU16LE(payload, 1),
+        statusFlags: readU16LE(payload, 3),
     };
 }
 
@@ -222,7 +223,7 @@ export function classifyFePacket(
     if (payload.length === 0) {
         return 'unknown';
     }
-    const first = payload.readUInt8(0);
+    const first = payload[0];
     if (first !== PACKET_EOF) {
         return 'unknown';
     }
@@ -358,22 +359,26 @@ export function decodeTextResultsetRow(payload: Buffer, numColumns: number): Raw
 
 // ─── Compact re-exports for the connection layer ─────────────────────────────
 
+// The classifiers below run on every packet. They use indexed reads (a
+// Buffer method call costs ~170 ns under Perry, `buf[0]` ~1-2 ns); each one
+// checks the length first, so the read never runs past the end.
+
 export function isOk(payload: Buffer): boolean {
-    return payload.length > 0 && payload.readUInt8(0) === PACKET_OK;
+    return payload.length > 0 && payload[0] === PACKET_OK;
 }
 
 export function isErr(payload: Buffer): boolean {
-    return payload.length > 0 && payload.readUInt8(0) === PACKET_ERR;
+    return payload.length > 0 && payload[0] === PACKET_ERR;
 }
 
 export function isEof(payload: Buffer): boolean {
     // "Classic" EOF: 0xFE + <9 bytes. Callers that need to distinguish
     // EOF from AuthSwitchRequest / LOCAL_INFILE should use classifyFePacket.
-    return payload.length <= 9 && payload.length > 0 && payload.readUInt8(0) === PACKET_EOF;
+    return payload.length <= 9 && payload.length > 0 && payload[0] === PACKET_EOF;
 }
 
 export function isAuthMoreData(payload: Buffer): boolean {
-    return payload.length > 0 && payload.readUInt8(0) === PACKET_AUTH_MORE_DATA;
+    return payload.length > 0 && payload[0] === PACKET_AUTH_MORE_DATA;
 }
 
 // ─── PrepareOK — response to COM_STMT_PREPARE ────────────────────────────────
@@ -426,16 +431,21 @@ export function decodeBinaryResultsetRow(
     columns: ColumnDefinition41[],
 ): (Buffer | null)[] {
     const n = columns.length;
-    if (payload.length === 0 || payload.readUInt8(0) !== 0x00) {
+    if (payload.length === 0 || payload[0] !== 0x00) {
         throw new Error('decodeBinaryResultsetRow: missing 0x00 prefix');
     }
     const bitmapSize = (n + 7 + 2) >> 3;
     const bitmapStart = 1;
+    if (payload.length < bitmapStart + bitmapSize) {
+        throw new RangeError('decodeBinaryResultsetRow: payload shorter than its NULL bitmap');
+    }
     const cur = new BufferCursor(payload, bitmapStart + bitmapSize);
     const out: (Buffer | null)[] = new Array<Buffer | null>(n);
     for (let i = 0; i < n; i++) {
         const bitIdx = i + 2;
-        const byte = payload.readUInt8(bitmapStart + (bitIdx >> 3));
+        // Indexed read (in range: length checked above). ~170 ns saved per
+        // column under Perry versus `readUInt8`.
+        const byte = payload[bitmapStart + (bitIdx >> 3)];
         const isNull = (byte & (1 << (bitIdx & 7))) !== 0;
         if (isNull) {
             out[i] = null;

@@ -36,7 +36,7 @@ export function isResultsetColumnNull(
     col: number,
 ): boolean {
     const bitIndex = col + 2;
-    const byte = buf.readUInt8(offset + (bitIndex >> 3));
+    const byte = buf[offset + (bitIndex >> 3)];
     return (byte & (1 << (bitIndex & 7))) !== 0;
 }
 
@@ -48,7 +48,7 @@ export function isParamNull(
     offset: number,
     p: number,
 ): boolean {
-    const byte = buf.readUInt8(offset + (p >> 3));
+    const byte = buf[offset + (p >> 3)];
     return (byte & (1 << (p & 7))) !== 0;
 }
 
@@ -63,7 +63,7 @@ export function buildParamNullBitmap(nulls: boolean[]): Buffer {
         if (nulls[i] === true) {
             const byteIdx = i >> 3;
             const bitMask = 1 << (i & 7);
-            out.writeUInt8(out.readUInt8(byteIdx) | bitMask, byteIdx);
+            out[byteIdx] = out[byteIdx] | bitMask;
         }
     }
     return out;

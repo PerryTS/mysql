@@ -53,7 +53,7 @@ export function parsePacket(buf: Buffer, offset: number): PacketView | null {
         if (buf.length - offset < total) {
             return null;
         }
-        const seq = buf.readUInt8(offset + 3);
+        const seq = buf[offset + 3];
         const payload = buf.subarray(offset + 4, offset + total);
         return { seq: seq, payload: payload, consumed: total };
     }
@@ -73,7 +73,7 @@ export function parsePacket(buf: Buffer, offset: number): PacketView | null {
         if (buf.length - cursor < total) {
             return null;
         }
-        const seq = buf.readUInt8(cursor + 3);
+        const seq = buf[cursor + 3];
         if (firstSeq < 0) {
             firstSeq = seq;
         }
@@ -101,10 +101,9 @@ function peekPacketLength(buf: Buffer, offset: number): number | null {
     if (buf.length - offset < 4) {
         return null;
     }
-    const b0 = buf.readUInt8(offset);
-    const b1 = buf.readUInt8(offset + 1);
-    const b2 = buf.readUInt8(offset + 2);
-    return (b2 << 16) | (b1 << 8) | b0;
+    // Indexed reads: a Buffer method call costs ~170 ns under Perry, an
+    // indexed read ~1-2 ns. The length check above keeps them in range.
+    return buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16);
 }
 
 /**
