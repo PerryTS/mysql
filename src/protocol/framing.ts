@@ -166,8 +166,10 @@ export function writePacket(seq: number, payload: Buffer): { bytes: Buffer; next
 
 /** Write a 4-byte packet header (u24 length LE + u8 seq). */
 function writeHeader(out: Buffer, offset: number, length: number, seq: number): void {
-    out.writeUInt8(length & 0xFF, offset);
-    out.writeUInt8((length >>> 8) & 0xFF, offset + 1);
-    out.writeUInt8((length >>> 16) & 0xFF, offset + 2);
-    out.writeUInt8(seq, offset + 3);
+    // Indexed stores (every outbound packet; ~170 ns per Buffer method call
+    // under Perry). Callers pass offsets inside `out`.
+    out[offset] = length & 0xFF;
+    out[offset + 1] = (length >>> 8) & 0xFF;
+    out[offset + 2] = (length >>> 16) & 0xFF;
+    out[offset + 3] = seq & 0xFF;
 }

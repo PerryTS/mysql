@@ -277,19 +277,32 @@ export function writeComStmtExecute(
         typeTableSize +
         paramBytes.length;
     const out = Buffer.alloc(total);
+    // Indexed stores instead of writeUInt8/writeUInt32LE: this runs on every
+    // execute, and a Buffer method call costs ~170 ns under Perry (an indexed
+    // store ~1-2 ns). Same bytes; `total` sized the buffer exactly.
     let p = 0;
-    out.writeUInt8(COM_STMT_EXECUTE, p); p += 1;
-    out.writeUInt32LE(stmtId, p); p += 4;
-    out.writeUInt8(flags, p); p += 1;
-    out.writeUInt32LE(1, p); p += 4; // iteration_count is always 1 in the protocol
-    nullBitmap.copy(out, p); p += nullBitmap.length;
-    out.writeUInt8(1, p); p += 1; // new_params_bound_flag
+    out[p] = COM_STMT_EXECUTE; p += 1;
+    out[p] = stmtId & 0xFF;
+    out[p + 1] = (stmtId >>> 8) & 0xFF;
+    out[p + 2] = (stmtId >>> 16) & 0xFF;
+    out[p + 3] = (stmtId >>> 24) & 0xFF;
+    p += 4;
+    out[p] = flags & 0xFF; p += 1;
+    out[p] = 1; p += 4; // iteration_count is always 1 (u32 LE; bytes 2-4 already 0)
+    if (nullBitmap.length > 0) {
+        nullBitmap.copy(out, p);
+        p += nullBitmap.length;
+    }
+    out[p] = 1; p += 1; // new_params_bound_flag
     for (let i = 0; i < nParams; i++) {
         const t = paramTypes[i];
-        out.writeUInt8(t.typeCode, p); p += 1;
-        out.writeUInt8(t.unsigned ? 0x80 : 0x00, p); p += 1;
+        out[p] = t.typeCode & 0xFF;
+        out[p + 1] = t.unsigned ? 0x80 : 0x00;
+        p += 2;
     }
-    paramBytes.copy(out, p);
+    if (paramBytes.length > 0) {
+        paramBytes.copy(out, p);
+    }
     return out;
 }
 
