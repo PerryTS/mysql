@@ -307,9 +307,21 @@ let FORCE_DEFER_WRITES = false;
 let PENDING_FLUSH: number[] = [];
 let flushPump: ReturnType<typeof setInterval> | null = null;
 
+let FORCE_DIRECT_WRITES = false;
+
 /** Test hook: force the Perry deferred-write path under Node/Bun. */
 export function setForceDeferredWrites(v: boolean): void {
     FORCE_DEFER_WRITES = v;
+}
+
+/**
+ * Test hook: force direct writes even where `needsDeferredWrites()` says
+ * defer (used by tests/perry/smoke.ts to exercise the direct path on Linux).
+ * `setForceDeferredWrites(true)` wins over this. Applies to connections
+ * opened afterwards.
+ */
+export function setForceDirectWrites(v: boolean): void {
+    FORCE_DIRECT_WRITES = v;
 }
 
 function socketWrite(st: ConnState, bytes: Buffer): void {
@@ -519,7 +531,7 @@ export function connect(
             errorHandlers: [],
             connection: conn,
             dataListener: dataListener,
-            deferWrites: FORCE_DEFER_WRITES || needsDeferredWrites(),
+            deferWrites: FORCE_DEFER_WRITES || (!FORCE_DIRECT_WRITES && needsDeferredWrites()),
             writeQueue: [],
             writeFlushScheduled: false,
             afterWriteFlush: [],
