@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+Performance under Perry (no API or protocol change):
+
+- Byte reads on the hot paths (`BufferCursor`, lenenc, packet framing,
+  `MessageReader.feed`, NULL bitmaps, packet classifiers, binary integer
+  codecs) use indexed access instead of `Buffer#readUInt8`/`readUInt16LE`/...
+  Under Perry 0.5.1665 a Buffer method call costs ~170 ns, an indexed read
+  ~1-2 ns. Reads past the end still throw a RangeError.
+- `COM_STMT_EXECUTE` encoding and packet headers use indexed stores.
+- Socket writes are no longer deferred to a `setInterval(0)` tick under Perry
+  on darwin, where writes from inside a `'data'` handler were verified to
+  reach the wire. Perry on Linux and every other platform keeps the deferral
+  (PerryTS/perry#5021 workaround): not tested there.
+- Column definitions of a prepared statement's result are decoded once and
+  reused while the server sends byte-identical column packets; any change
+  (e.g. ALTER TABLE between executes) is decoded again. `QueryResult.fields`
+  entries can now be shared between results of the same statement; treat
+  them as read-only.
+- New `tests/perry/smoke.ts`: compile with Perry and run against a real
+  server (indexed reads, both write paths, TLS, schema change between
+  executes).
+
 ## v0.1.6
 
 - Fix #1: a `BIGINT` column read via the prepared (binary) protocol came

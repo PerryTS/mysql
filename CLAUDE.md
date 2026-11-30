@@ -78,15 +78,30 @@ Per the hone CLAUDE.md conventions:
 - No `setTimeout` self-recursion — use `setInterval`.
 - No closures capturing instance methods as `this.method` — store state in
   module-level `Map<id, State>` and use named module-level handlers.
-- No `Buffer[i]` bracket indexing — Perry's codegen doesn't lower it, the
-  read returns undefined and scans walk off the end. Use `buf.readUInt8(i)`.
-- No `socket.write()` from inside a `'data'` handler — Perry on Linux
-  silently drops it (no write(2) syscall; PerryTS/perry#5021). All driver
-  writes must go through `socketWrite()` in `connection.ts`, which queues
-  and flushes from a self-stopping, unref'd `setInterval` pump under Perry
-  (sync write on Node/Bun). A zero-delay `setTimeout` does NOT work here:
-  scheduled from inside a `'data'` handler it never fires on a Perry-native
-  binary (PerryTS/mysql#2) — use `setInterval`.
+- **Use `buf[i]` for byte reads on hot paths, not `buf.readUInt8(i)`.** (This
+  replaces the old rule "no `Buffer[i]`", which was true for early Perry and
+  is stale: under Perry 0.5.1665 `buf[i]` reads correctly on alloc'd,
+  subarray, concat'd, `Buffer.from` and socket-chunk buffers, and gives
+  `undefined` past the end, like Node. `tests/perry/smoke.ts` checks it.)
+  Under Perry every Buffer method call costs ~170 ns whatever its width,
+  while an indexed read or store costs ~1-2 ns. Fixed-width integer reads go
+  through `BufferCursor` or `src/util/le.ts`, which compose from indexed
+  bytes and throw a RangeError past the end like the Buffer methods (a bare
+  `buf[i]` past the end gives `undefined`, which silently becomes 0 in bit
+  arithmetic, so bounds-check before indexing). Floats, doubles and 64-bit
+  bigints stay on the Buffer methods (no cheaper way to build them).
+- All driver writes go through `socketWrite()` in `connection.ts`. Under a
+  Perry binary on Linux, `socket.write()` from inside a `'data'` handler was
+  silently dropped (no write(2) syscall; PerryTS/perry#5021, closed by
+  perry#5120 in v0.5.1180+). `needsDeferredWrites()` decides per runtime:
+  Perry on any platform except darwin queues writes and flushes them from a
+  self-stopping, unref'd `setInterval` pump; Node/Bun and Perry on darwin
+  (verified with 0.5.1665) write directly. The deferral costs a timer tick
+  per write (p90 ~1.5 ms under Perry), so don't widen it without evidence,
+  and don't narrow it to Linux without testing there. A zero-delay
+  `setTimeout` does NOT work for the pump: scheduled from inside a `'data'`
+  handler it never fired on a Perry-native binary (PerryTS/mysql#2) — use
+  `setInterval`.
 - Detect a Perry runtime via `isPerry()` (`process.versions.perry` is a
   string), NOT by the absence of `process.versions.node`: Perry pins
   `process.versions.node = "22.0.0"`, so it looks like Node otherwise
@@ -123,4 +138,8 @@ Per the hone CLAUDE.md conventions:
 bun test                    # all tests
 bun test tests/unit         # pure unit tests (no DB)
 bun test tests/integration  # mock-server + docker-compose matrix
+
+# Perry build (real server; SMOKE_DB = a scratch database it may CREATE/DROP a table in)
+perry compile tests/perry/smoke.ts -o /tmp/mysql-smoke && SMOKE_DB=scratch /tmp/mysql-smoke
+node --import tsx tests/perry/smoke.ts     # same checks on Node
 ```
