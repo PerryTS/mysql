@@ -54,20 +54,23 @@ export function isPerry(): boolean {
  * True when this runtime needs socket writes deferred out of the 'data'
  * dispatch (the PerryTS/perry#5021 workaround in connection.ts).
  *
- * Only Perry binaries can need it, and on darwin they don't. Measured on
- * macOS with Perry 0.5.1665: a `socket.write()` from inside a 'data' handler
- * reaches the wire (ping-pong repro, 20 000 round trips, no stall), and the
- * driver's full lifecycle (auth, text and prepared queries, TLS upgrade)
- * passes with direct writes (tests/perry/smoke.ts).
+ * Only Perry binaries can need it, and on darwin and Linux they don't.
+ * #5021 was filed against Linux x86_64 and closed by perry#5120 (v0.5.1180
+ * and later); the related #5540 (a write from a timer to a Map-held socket)
+ * by perry#5755 (v0.5.1219 and later).
  *
- * Linux stays deferred. #5021 was filed against Linux x86_64 and closed by
- * perry#5120 (in v0.5.1180 and later); the related #5540 (a write from a
- * timer to a Map-held socket) by perry#5755 (v0.5.1219 and later). Both fixes
- * are in link-time symbol routing, not platform code, so Linux is probably
- * fine on current Perry too, but that has not been tested on Linux.
- * Every other platform (win32, android, ...) is untested and also stays
- * deferred. Perry reports `darwin` for iOS builds as well; iOS was not tested
- * separately.
+ * - macOS, Perry 0.5.1665: a `socket.write()` from inside a 'data' handler
+ *   reaches the wire (ping-pong repro, 20 000 round trips, no stall), and the
+ *   driver's full lifecycle (auth, text and prepared queries, TLS upgrade)
+ *   passes with direct writes (tests/perry/smoke.ts).
+ * - Linux x86_64 (Ubuntu 24.04), Perry 0.5.1663: tests/perry/smoke.ts passes
+ *   with direct writes, and so does a full application e2e suite against
+ *   MySQL 8 (65 pass, 0 fail).
+ *
+ * Every other platform (win32, android, ...) is untested and stays deferred.
+ * Perry reports `darwin` for iOS builds as well; iOS was not tested
+ * separately. On Linux, Perry older than v0.5.1180 still has the bug and is
+ * not supported.
  */
 export function needsDeferredWrites(): boolean {
     if (!isPerry()) {
@@ -75,7 +78,7 @@ export function needsDeferredWrites(): boolean {
     }
     const g = globalThis as { process?: { platform?: string } };
     const platform = g.process !== undefined ? g.process.platform : undefined;
-    return platform !== 'darwin';
+    return platform !== 'darwin' && platform !== 'linux';
 }
 
 /**
