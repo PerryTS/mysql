@@ -193,6 +193,15 @@ interface PendingQuery {
     priorResults: QueryResult[];
     /** True iff the original query was issued through the text protocol. */
     textProtocol: boolean;
+    /** 0 for the first resultset of a command, 1 for the next, ... */
+    resultIndex: number;
+    /**
+     * Prepared execute, first resultset only: the raw ColumnDefinition41
+     * payloads as received (views into the read buffer), and whether any of
+     * them differed from `stmt.execColumnRaw`. See `handleStmtExecColumnPacket`.
+     */
+    execColumnRaw: Buffer[];
+    execColumnsChanged: boolean;
 }
 
 interface StartupGate {
@@ -208,6 +217,18 @@ interface PreparedStatement {
     numParams: number;
     paramFields: ColumnDefinition41[];
     columnFields: ColumnDefinition41[];
+    /**
+     * Column definitions of the last COM_STMT_EXECUTE's first resultset,
+     * decoded (`execColumnDefs`), with copies of the raw packets they came
+     * from (`execColumnRaw`). The next execute reuses a decoded definition
+     * when its packet is byte-equal to the cached one, and decodes it again
+     * otherwise, so a schema change between executes is still seen. Under
+     * Perry a decode costs ~7 string allocations per column; a byte compare
+     * is one call. The cached objects are shared by every result that used
+     * them, so `QueryResult.fields` entries must be treated as read-only.
+     */
+    execColumnRaw: Buffer[];
+    execColumnDefs: ColumnDefinition41[];
 }
 
 interface ConnState {
@@ -944,6 +965,9 @@ function runTextQuery(id: number, sql: string): Promise<QueryResult> {
             paramFields: [],
             priorResults: [],
             textProtocol: true,
+            resultIndex: 0,
+            execColumnRaw: [],
+            execColumnsChanged: false,
         };
         st.pending = pending;
         st.phase = 'query-simple-columns'; // pivot in handler once we see first packet
@@ -1084,6 +1108,9 @@ function resetForNextResultset(pending: PendingQuery, st: ConnState): void {
     pending.rowCount = 0;
     pending.lastInsertId = 0;
     pending.warningCount = 0;
+    pending.resultIndex += 1;
+    pending.execColumnRaw = [];
+    pending.execColumnsChanged = false;
     // Text protocol → back to column phase; binary (prepared) → exec column phase.
     st.phase = pending.textProtocol ? 'query-simple-columns' : 'query-stmt-exec-columns';
 }
@@ -1181,6 +1208,9 @@ function runPreparedQuery(id: number, sql: string, params: unknown[]): Promise<Q
             paramFields: [],
             priorResults: [],
             textProtocol: false,
+            resultIndex: 0,
+            execColumnRaw: [],
+            execColumnsChanged: false,
         };
         st.pending = pending;
         if (cached !== undefined) {
@@ -1195,6 +1225,8 @@ function runPreparedQuery(id: number, sql: string, params: unknown[]): Promise<Q
             numParams: 0,
             paramFields: [],
             columnFields: [],
+            execColumnRaw: [],
+            execColumnDefs: [],
         };
         sendCommand(st, writeComStmtPrepare(sql));
     });
@@ -1341,6 +1373,9 @@ function executePreparedNow(st: ConnState, stmt: PreparedStatement, params: unkn
     pending.fields = [];
     pending.textColumnCount = 0;
     pending.remainingColumnDefs = 0;
+    pending.resultIndex = 0;
+    pending.execColumnRaw = [];
+    pending.execColumnsChanged = false;
     sendCommand(st, payload);
 }
 
@@ -1365,9 +1400,10 @@ function handleStmtExecColumnPacket(id: number, payload: Buffer): void {
         return;
     }
     if (pending.remainingColumnDefs > 0) {
-        pending.fields.push(decodeColumnDefinition41(payload));
+        pending.fields.push(execColumnDefinition(pending, payload));
         pending.remainingColumnDefs -= 1;
         if (pending.remainingColumnDefs === 0) {
+            storeExecColumnCache(pending);
             if (hasCap(st.effectiveCaps, 0x01000000)) {
                 st.phase = 'query-stmt-exec-rows';
             }
@@ -1378,6 +1414,54 @@ function handleStmtExecColumnPacket(id: number, payload: Buffer): void {
     if (isEof(payload)) {
         st.phase = 'query-stmt-exec-rows';
     }
+}
+
+/**
+ * The decoded ColumnDefinition41 for the next column packet of a prepared
+ * execute. For the first resultset, reuses the statement's cached definition
+ * at the same index when the raw packet is byte-equal to the cached one;
+ * otherwise decodes and marks the cache stale. Byte equality covers every
+ * field of the definition (names, type, flags, length, collation, decimals),
+ * so an ALTER TABLE or any other change between executes is decoded fresh.
+ */
+function execColumnDefinition(pending: PendingQuery, payload: Buffer): ColumnDefinition41 {
+    const stmt = pending.stmt;
+    if (stmt === null || pending.resultIndex !== 0) {
+        return decodeColumnDefinition41(payload);
+    }
+    const idx = pending.execColumnRaw.length;
+    pending.execColumnRaw.push(payload);
+    const cachedRaw = stmt.execColumnRaw;
+    if (!pending.execColumnsChanged && idx < cachedRaw.length && cachedRaw[idx].equals(payload)) {
+        return stmt.execColumnDefs[idx];
+    }
+    pending.execColumnsChanged = true;
+    return decodeColumnDefinition41(payload);
+}
+
+/**
+ * After the last column packet: if anything differed from the cache
+ * (including the column count), replace it with this execute's packets
+ * (copied: the payloads are views into the socket read buffer) and their
+ * decoded definitions.
+ */
+function storeExecColumnCache(pending: PendingQuery): void {
+    const stmt = pending.stmt;
+    if (stmt === null || pending.resultIndex !== 0) {
+        return;
+    }
+    const raw = pending.execColumnRaw;
+    if (!pending.execColumnsChanged && raw.length === stmt.execColumnRaw.length) {
+        pending.execColumnRaw = [];
+        return;
+    }
+    const copies: Buffer[] = new Array<Buffer>(raw.length);
+    for (let i = 0; i < raw.length; i++) {
+        copies[i] = Buffer.from(raw[i]);
+    }
+    stmt.execColumnRaw = copies;
+    stmt.execColumnDefs = pending.fields.slice();
+    pending.execColumnRaw = [];
 }
 
 function handleStmtExecRowPacket(id: number, payload: Buffer): void {
