@@ -1537,8 +1537,12 @@ function encodeParam(v: unknown): EncodedParam {
     }
     if (typeof v === 'number') {
         if (Number.isInteger(v) && v >= -2147483648 && v <= 2147483647) {
+            // Indexed stores: the common param type, once per param per execute.
             const out = Buffer.alloc(4);
-            out.writeInt32LE(v, 0);
+            out[0] = v & 0xFF;
+            out[1] = (v >> 8) & 0xFF;
+            out[2] = (v >> 16) & 0xFF;
+            out[3] = (v >> 24) & 0xFF;
             return { typeCode: 0x03 /* LONG */, unsigned: false, bytes: out, isNull: false };
         }
         const out = Buffer.alloc(8);
@@ -1571,8 +1575,10 @@ function lenencStringBytes(payload: Buffer): Buffer {
     const len = payload.length;
     if (len < 251) {
         const out = Buffer.alloc(1 + len);
-        out.writeUInt8(len, 0);
-        payload.copy(out, 1);
+        out[0] = len;
+        if (len > 0) {
+            payload.copy(out, 1);
+        }
         return out;
     }
     if (len < 65536) {
