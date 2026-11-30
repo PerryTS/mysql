@@ -17,14 +17,16 @@
 //      auth, text and prepared queries, back-to-back prepared executes (a
 //      write from inside the 'data' handler on every query), and a TLS upgrade
 //      (SSLRequest must reach the wire before the ClientHello);
-//   3. the same with the deferred-write path forced on (the Linux path);
+//   3. the same with each write path forced: deferred (the Linux default)
+//      and direct (to test direct writes on platforms that default to
+//      deferred);
 //   4. a real schema change between two executes of one prepared statement
 //      is seen (column-definition cache).
 //
 // Written to Perry's AOT rules (no `?.`, no `??`, no for-of over arrays).
 
 import { connect, type Connection } from '../../src/index';
-import { setForceDeferredWrites } from '../../src/connection';
+import { setForceDeferredWrites, setForceDirectWrites } from '../../src/connection';
 import { needsDeferredWrites, isPerry } from '../../src/transport/net-socket';
 
 let failures = 0;
@@ -250,6 +252,12 @@ async function main(): Promise<void> {
         await lifecycle('forced-deferred TLS', true);
     }
     setForceDeferredWrites(false);
+    setForceDirectWrites(true);
+    await lifecycle('forced-direct plain', false);
+    if (TLS) {
+        await lifecycle('forced-direct TLS', true);
+    }
+    setForceDirectWrites(false);
     await schemaChange();
 
     console.log(failures === 0 ? 'OK ' + checks + ' checks' : 'FAILED ' + failures + ' of ' + checks + ' checks');
