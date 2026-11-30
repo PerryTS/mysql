@@ -47,7 +47,7 @@ import {
 } from './protocol/decoder';
 import { MyError } from './error';
 import type { MyWarning } from './warnings';
-import { openSocket, isNodeLike, isPerry, type Socket } from './transport/net-socket';
+import { openSocket, isNodeLike, needsDeferredWrites, type Socket } from './transport/net-socket';
 import { upgradeToTls } from './transport/upgrade-tls';
 import { CLIENT_SSL } from './protocol/capabilities';
 import { sendKillQuery } from './cancel';
@@ -254,14 +254,22 @@ const CONN_STATES = new Map<number, ConnState>();
 
 // ─── Deferred socket writes (PerryTS/perry#5021 workaround) ──────────────────
 //
-// Under a Perry-compiled Linux binary, `net.Socket.write()` issued from
-// inside a 'data' callback is silently dropped — no write(2) syscall is
-// emitted. Every server-driven frame this driver sends originates from
+// Under a Perry-compiled Linux binary (Perry 0.5.1125/0.5.1129 at the time),
+// `net.Socket.write()` issued from inside a 'data' callback was silently
+// dropped — no write(2) syscall was emitted. Every server-driven frame this driver sends originates from
 // exactly that context: HandshakeResponse41 after the greeting, auth-switch
 // and AuthMoreData responses, COM_STMT_EXECUTE after PrepareOK, and the
-// LOCAL_INFILE terminator. Workaround: on Perry, queue outbound bytes and
-// flush them from a timer that runs outside the data dispatch. Node/Bun
-// keep the direct synchronous write. See PerryTS/mysql#2.
+// LOCAL_INFILE terminator. Workaround: queue outbound bytes and flush them
+// from a timer that runs outside the data dispatch. See PerryTS/mysql#2.
+//
+// The deferral is not free: every write waits for the next `setInterval(0)`
+// tick (Perry p90 ~1.5 ms; ~half of a 1-row query's latency on macOS). So it
+// applies only where `needsDeferredWrites()` says the bug may be live: Perry
+// on any platform except darwin, where direct writes were verified (see
+// transport/net-socket.ts for the evidence and what is untested). Node/Bun
+// and Perry-on-darwin write directly and synchronously; frame order then
+// follows call order, and the SSL upgrade starts right after SSLRequest is
+// written (handleHandshakeV10).
 //
 // The flush is driven by a single shared `setInterval` pump rather than a
 // per-write `setTimeout(…, 0)`: under a Perry-native binary a zero-delay
@@ -490,7 +498,7 @@ export function connect(
             errorHandlers: [],
             connection: conn,
             dataListener: dataListener,
-            deferWrites: FORCE_DEFER_WRITES || isPerry(),
+            deferWrites: FORCE_DEFER_WRITES || needsDeferredWrites(),
             writeQueue: [],
             writeFlushScheduled: false,
             afterWriteFlush: [],

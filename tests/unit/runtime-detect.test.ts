@@ -5,13 +5,19 @@
 // `process.versions.perry`, which is what `isPerry()` keys off.
 
 import { afterEach, test, expect } from 'bun:test';
-import { isPerry, isNodeLike } from '../../src/transport/net-socket';
+import { isPerry, isNodeLike, needsDeferredWrites } from '../../src/transport/net-socket';
 
 const versions = process.versions as unknown as { perry?: string };
 const hadPerry = Object.prototype.hasOwnProperty.call(versions, 'perry');
 const originalPerry = versions.perry;
 
+const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+function setPlatform(p: string): void {
+    Object.defineProperty(process, 'platform', { value: p, configurable: true, enumerable: true, writable: false });
+}
+
 afterEach(() => {
+    Object.defineProperty(process, 'platform', originalPlatform);
     if (hadPerry) {
         versions.perry = originalPerry;
     } else {
@@ -38,4 +44,32 @@ test('isPerry is true when process.versions.perry is present', () => {
     versions.perry = '0.5.1182';
     expect(isPerry()).toBe(true);
     expect(isNodeLike()).toBe(false);
+});
+
+// Deferred writes (PerryTS/perry#5021 workaround) cost a setInterval(0) tick
+// per write, so they are on only for Perry on platforms where direct writes
+// from a 'data' handler were not verified. darwin was verified; Linux was not
+// (the original bug was reported there) and stays deferred.
+
+test('needsDeferredWrites: never under Node/Bun, whatever the platform', () => {
+    delete versions.perry;
+    setPlatform('linux');
+    expect(needsDeferredWrites()).toBe(false);
+    setPlatform('darwin');
+    expect(needsDeferredWrites()).toBe(false);
+});
+
+test('needsDeferredWrites: Perry on darwin writes directly', () => {
+    versions.perry = '0.5.1665';
+    setPlatform('darwin');
+    expect(needsDeferredWrites()).toBe(false);
+});
+
+test('needsDeferredWrites: Perry on linux and untested platforms stays deferred', () => {
+    versions.perry = '0.5.1665';
+    const platforms = ['linux', 'win32', 'android', 'freebsd'];
+    for (let i = 0; i < platforms.length; i++) {
+        setPlatform(platforms[i]);
+        expect(needsDeferredWrites()).toBe(true);
+    }
 });
