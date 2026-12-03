@@ -86,12 +86,17 @@ export class Pool {
         if (this.closed) {
             throw new Error('Pool: closed');
         }
-        const entry = this.idle.shift();
-        if (entry !== undefined) {
+        let entry = this.idle.shift();
+        while (entry !== undefined) {
             if (entry.idleTimer !== null) {
                 clearTimeout(entry.idleTimer);
             }
-            return entry.conn;
+            if (!entry.conn.isClosed()) {
+                return entry.conn;
+            }
+            // Socket died while idle (e.g. the server restarted): drop it.
+            this.open -= 1;
+            entry = this.idle.shift();
         }
         if (this.open < this.max) {
             this.open += 1;
@@ -120,6 +125,24 @@ export class Pool {
         if (this.closed) {
             conn.close().catch(() => {});
             this.open -= 1;
+            return;
+        }
+        if (conn.isClosed()) {
+            // Never hand a dead connection back out. Its slot is free now,
+            // so a waiter gets a fresh connection instead.
+            this.open -= 1;
+            const next = this.waiting.shift();
+            if (next !== undefined) {
+                clearTimeout(next.timer);
+                this.open += 1;
+                connect(this.opts).then(
+                    (fresh) => next.resolve(fresh),
+                    (err: Error) => {
+                        this.open -= 1;
+                        next.reject(err);
+                    },
+                );
+            }
             return;
         }
         const waiter = this.waiting.shift();

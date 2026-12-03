@@ -115,3 +115,38 @@ test('connection_id + serverVersion populated from handshake', async () => {
         expect(conn.serverVersion).toBe('8.4.1');
     });
 });
+
+test('pool: drops connections the server closed and opens fresh ones', async () => {
+    server = await startMockServer({
+        authMode: 'trust', password: '', expectedUser: 'root',
+        selectOne: { kind: 'resultset', columns: [{ name: 'v' }], rows: [{ cells: ['ok'] }] },
+    });
+    pool = createPool({ host: '127.0.0.1', port: server.port, user: 'root', database: '', max: 2 });
+    await pool.query('SELECT 1');
+    expect(pool.size()).toEqual({ total: 1, idle: 1, waiting: 0 });
+
+    // Server restart: the idle connection's socket goes away.
+    server.dropConnections();
+    await new Promise((r) => setTimeout(r, 50));
+
+    const r = await pool.query('SELECT 1');
+    expect(r.rows[0]).toEqual({ v: 'ok' });
+    expect(pool.size()).toEqual({ total: 1, idle: 1, waiting: 0 });
+});
+
+test('pool: a connection that dies in use is not returned to the idle list', async () => {
+    server = await startMockServer({
+        authMode: 'trust', password: '', expectedUser: 'root',
+        selectOne: { kind: 'resultset', columns: [{ name: 'v' }], rows: [{ cells: ['ok'] }] },
+    });
+    pool = createPool({ host: '127.0.0.1', port: server.port, user: 'root', database: '', max: 1 });
+    const conn = await pool.acquire();
+    const waiter = pool.query('SELECT 1');   // queued: max is 1
+    server.dropConnections();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(conn.isClosed()).toBe(true);
+    pool.release(conn);                      // waiter gets a fresh connection
+    const r = await waiter;
+    expect(r.rows[0]).toEqual({ v: 'ok' });
+    expect(pool.size()).toEqual({ total: 1, idle: 1, waiting: 0 });
+});

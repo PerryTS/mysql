@@ -103,6 +103,8 @@ export interface CannedPrepared {
 export interface MockServer {
     port: number;
     close(): Promise<void>;
+    /** Destroy every open client socket, like a server restart. */
+    dropConnections(): void;
     /** Server-side connection id allocator (matches what we sent on the wire). */
     connectionId: number;
 }
@@ -124,7 +126,10 @@ export function startMockServer(opts: MockServerOptions): Promise<MockServer> {
         // manually `read(36)` the SSLRequest without letting the kernel
         // buffer drain into JS land (which would make the bytes
         // inaccessible to a TLSSocket wrap).
+        const live = new Set<net.Socket>();
         const server = net.createServer({ pauseOnConnect: opts.tls !== undefined }, (sock) => {
+            live.add(sock);
+            sock.on('close', () => { live.delete(sock); });
             const connectionId = nextConnectionId;
             nextConnectionId += 1;
             driveConnection(sock, opts, challenge, connectionId).catch((e) => {
@@ -140,6 +145,10 @@ export function startMockServer(opts: MockServerOptions): Promise<MockServer> {
                 port: port,
                 connectionId: firstConnectionId,
                 close: () => new Promise<void>((done) => server.close(() => done())),
+                dropConnections: () => {
+                    for (const s of live) { s.destroy(); }
+                    live.clear();
+                },
             });
         });
     });

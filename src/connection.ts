@@ -458,6 +458,18 @@ export class Connection {
         return closeConnection(this._id);
     }
 
+    /**
+     * True once the socket is gone (server restart, network drop, `close()`).
+     * A closed connection never becomes usable again; open a new one.
+     */
+    isClosed(): boolean {
+        const st = CONN_STATES.get(this._id);
+        if (st === undefined) {
+            return true;
+        }
+        return st.phase === 'closed';
+    }
+
     on(event: 'warning', cb: (w: MyWarning) => void): void;
     on(event: 'error', cb: (e: Error) => void): void;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

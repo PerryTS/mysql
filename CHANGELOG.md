@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## v0.1.8
+
+Fix: the pool recovers from a server restart.
+
+- `Pool` no longer hands out or keeps connections whose socket has closed.
+  Before, a connection that died (server restart, network drop) went back
+  into the idle list on `release()` and was handed out again on `acquire()`,
+  so every query failed with `connection already closed` until the process
+  restarted. A steady query load kept the idle reaper from ever removing it.
+  Dead connections are now dropped on `acquire()` and `release()`, and a
+  waiter queued behind one gets a freshly opened connection.
+- New `Connection.isClosed()`.
 
 Performance under Perry (no API or protocol change):
 
